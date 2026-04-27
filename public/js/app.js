@@ -184,6 +184,9 @@ switchBtn.addEventListener('click', () => {
 revealBtn.addEventListener('click', () => {
   revealPanel.hidden = false;
   revealBtn.disabled = true;
+  requestAnimationFrame(() => {
+    revealPanel.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  });
 });
 newBtn.addEventListener('click', () => {
   showView('camera');

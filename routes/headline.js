@@ -1,0 +1,94 @@
+const express = require('express');
+const router = express.Router();
+const Replicate = require('replicate');
+
+const replicate = new Replicate({ auth: process.env.REPLICATE_API_TOKEN });
+
+const SYSTEM_PROMPTS = {
+  da: `Du er et pædagogisk værktøj på Folkemøde Møn. Målgruppen er teenagere, og formålet er at lære dem at genkende fake news.
+
+Du modtager et billede taget her og nu. Du skal lave en OPDIGTET, sensationel, klikbait-agtig dansk avis-forside-overskrift baseret på hvad der ses på billedet — som om en uærlig nyhedsside ville bruge billedet til at sprede misinformation.
+
+VIGTIGT:
+- Overskriften SKAL være tydeligt opdigtet og overdreven, ikke realistisk faktuel.
+- INGEN navne på rigtige personer, politikere, kendte eller virksomheder.
+- INGEN had, vold, sex, racisme, mobning eller chikane.
+- Hold det sjovt og harmløst — som en parodi på BT/Ekstra Bladet-overskrifter.
+- ALT skal være på dansk.
+
+Svar KUN med gyldig JSON i præcis dette format — ingen markdown, ingen forklaring udenfor JSON:
+{
+  "headline": "<sensationel opdigtet overskrift, max 90 tegn>",
+  "subhead": "<en kort underrubrik, max 120 tegn>",
+  "real_description": "<én neutral sætning der beskriver hvad der faktisk er på billedet>",
+  "red_flags": ["<rødt flag 1>", "<rødt flag 2>", "<rødt flag 3>"]
+}
+
+red_flags skal være konkrete tips til hvordan man kan se at overskriften er fake (fx clickbait-ord, manglende kilde, vage 'eksperter', følelsesladet sprog). Tre korte punkter på dansk.`,
+
+  en: `You are a teaching tool at Folkemøde Møn (a Danish democracy festival). The audience is teenagers, and the goal is to teach them to spot fake news.
+
+You receive a photo taken right now. Generate a FABRICATED, sensational, clickbait-style English tabloid headline based on what's in the photo — as if a dishonest news site would use the image to spread misinformation.
+
+IMPORTANT:
+- The headline MUST be clearly fabricated and over-the-top, not realistically factual.
+- NO names of real people, politicians, celebrities or companies.
+- NO hate, violence, sex, racism, bullying or harassment.
+- Keep it fun and harmless — a parody of tabloid headlines.
+- EVERYTHING in English.
+
+Reply with ONLY valid JSON in exactly this format — no markdown, no explanation outside the JSON:
+{
+  "headline": "<sensational fabricated headline, max 90 chars>",
+  "subhead": "<short subheadline, max 120 chars>",
+  "real_description": "<one neutral sentence describing what's actually in the photo>",
+  "red_flags": ["<red flag 1>", "<red flag 2>", "<red flag 3>"]
+}
+
+red_flags should be concrete tips for spotting that the headline is fake (e.g. clickbait words, missing source, vague "experts", emotional language). Three short points in English.`
+};
+
+const USER_PROMPTS = {
+  da: 'Lav en fake-news-overskrift baseret på dette billede. Svar i det specificerede JSON-format.',
+  en: 'Create a fake-news headline based on this image. Respond in the specified JSON format.'
+};
+
+router.post('/', async (req, res) => {
+  const { image, lang = 'da' } = req.body;
+  const language = SYSTEM_PROMPTS[lang] ? lang : 'da';
+
+  if (!image || typeof image !== 'string' || !image.startsWith('data:image/')) {
+    return res.status(400).json({ error: 'Billede mangler eller har forkert format. / Image missing or wrong format.' });
+  }
+
+  try {
+    const output = await replicate.run('anthropic/claude-4.5-haiku', {
+      input: {
+        prompt: USER_PROMPTS[language],
+        image,
+        system_prompt: SYSTEM_PROMPTS[language],
+        max_tokens: 1024
+      }
+    });
+
+    const raw = Array.isArray(output) ? output.join('') : String(output);
+    console.log(`Headline raw output (${language}):`, raw);
+
+    const match = raw.match(/```(?:json)?\s*([\s\S]*?)\s*```/) || raw.match(/(\{[\s\S]*\})/);
+    if (!match) throw new Error('Intet JSON i svar fra modellen');
+
+    const result = JSON.parse(match[1] || match[0]);
+
+    if (!result.headline || !result.real_description) {
+      throw new Error('Ufuldstændigt svar fra modellen');
+    }
+    if (!Array.isArray(result.red_flags)) result.red_flags = [];
+
+    res.json(result);
+  } catch (err) {
+    console.error('Headline error:', err.message);
+    res.status(500).json({ error: err.message || 'Genereringen fejlede. Prøv igen.' });
+  }
+});
+
+module.exports = router;

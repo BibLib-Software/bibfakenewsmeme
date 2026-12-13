@@ -1,7 +1,7 @@
 const express = require('express');
 const { replicateKlient, ReplicateFejl } = require('@biblib-software/replicate');
 
-const MODEL = 'anthropic/claude-4.5-haiku';
+const MODEL = 'openai/gpt-4.1-mini';
 const MAKS_VENT_MS = 60_000;
 
 const SYSTEM_PROMPTS = {
@@ -93,9 +93,9 @@ function lavRouter({ klient }) {
     try {
       const raw = await klient.tekst(MODEL, {
         prompt: USER_PROMPTS[language],
-        image,
+        image_input: [image],
         system_prompt: SYSTEM_PROMPTS[language],
-        max_tokens: 1024
+        max_completion_tokens: 1024
       }, { maksVentMs: MAKS_VENT_MS, signal: ac.signal });
       console.log(`Headline raw output (${language}):`, raw);
 

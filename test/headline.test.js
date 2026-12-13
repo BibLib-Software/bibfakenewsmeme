@@ -35,13 +35,13 @@ test('gyldigt JSON → 200 med de fire felter', async () => {
   assert.deepEqual(res.krop, GYLDIGT);
 });
 
-test('klienten kaldes med claude-4.5-haiku, billede og systemprompt på det valgte sprog', async () => {
+test('klienten kaldes med gpt-4.1-mini, billede og systemprompt på det valgte sprog', async () => {
   let kaldt;
   const klient = { tekst: async (model, input, valg) => { kaldt = { model, input, valg }; return JSON.stringify(GYLDIGT); } };
   await kald(klient, { image: BILLEDE, lang: 'en' });
-  assert.equal(kaldt.model, 'anthropic/claude-4.5-haiku');
-  assert.equal(kaldt.input.image, BILLEDE);
-  assert.equal(kaldt.input.max_tokens, 1024);
+  assert.equal(kaldt.model, 'openai/gpt-4.1-mini');
+  assert.deepEqual(kaldt.input.image_input, [BILLEDE]);
+  assert.equal(kaldt.input.max_completion_tokens, 1024);
   assert.ok(kaldt.input.system_prompt.startsWith('You are'));
   assert.equal(kaldt.valg.maksVentMs, 60_000);
 });

@@ -1,8 +1,8 @@
 const express = require('express');
-const router = express.Router();
-const Replicate = require('replicate');
+const { replicateKlient, ReplicateFejl } = require('@biblib-software/replicate');
 
-const replicate = new Replicate({ auth: process.env.REPLICATE_API_TOKEN });
+const MODEL = 'anthropic/claude-4.5-haiku';
+const MAKS_VENT_MS = 60_000;
 
 const SYSTEM_PROMPTS = {
   da: `Du er et pædagogisk værktøj på Folkemøde Møn. Målgruppen er teenagere, og formålet er at lære dem at genkende fake news.
@@ -53,42 +53,73 @@ const USER_PROMPTS = {
   en: 'Create a fake-news headline based on this image. Respond in the specified JSON format.'
 };
 
-router.post('/', async (req, res) => {
-  const { image, lang = 'da' } = req.body;
-  const language = SYSTEM_PROMPTS[lang] ? lang : 'da';
+// Status og fast tvesproget tekst pr. fejlkode fra modulet. Replicates rå tekst
+// (fejl.detalje) logges kun på serveren og sendes aldrig til browseren.
+const FEJLSVAR = {
+  TIMEOUT: [504, 'Det tog for lang tid. Prøv igen. / Took too long. Try again.'],
+  SAFETY_BLOCKED: [422, 'Billedet blev afvist af sikkerhedsfiltret. Prøv et andet. / The image was blocked by the safety filter. Try another.']
+};
+const STANDARDSVAR = [500, 'Genereringen fejlede. Prøv igen. / Generation failed. Try again.'];
 
-  if (!image || typeof image !== 'string' || !image.startsWith('data:image/')) {
-    return res.status(400).json({ error: 'Billede mangler eller har forkert format. / Image missing or wrong format.' });
+function fail(res, status, error_code, error) {
+  return res.status(status).json({ error_code, error });
+}
+
+function udtrækJson(raw) {
+  const match = raw.match(/```(?:json)?\s*([\s\S]*?)\s*```/) || raw.match(/(\{[\s\S]*\})/);
+  if (!match) throw new Error('Intet JSON i svar fra modellen');
+  const result = JSON.parse(match[1] || match[0]);
+  if (!result.headline || !result.real_description) {
+    throw new Error('Ufuldstændigt svar fra modellen');
   }
+  return { ...result, red_flags: Array.isArray(result.red_flags) ? result.red_flags : [] };
+}
 
-  try {
-    const output = await replicate.run('anthropic/claude-4.5-haiku', {
-      input: {
+function lavRouter({ klient }) {
+  const router = express.Router();
+
+  router.post('/', async (req, res) => {
+    const { image, lang = 'da' } = req.body || {};
+    const language = SYSTEM_PROMPTS[lang] ? lang : 'da';
+
+    if (!image || typeof image !== 'string' || !image.startsWith('data:image/')) {
+      return res.status(400).json({ error: 'Billede mangler eller har forkert format. / Image missing or wrong format.' });
+    }
+
+    // Lukker browseren forbindelsen, afbrydes kaldet, og predictionen annulleres.
+    const ac = new AbortController();
+    res.on('close', () => { if (!res.writableEnded) ac.abort(); });
+
+    try {
+      const raw = await klient.tekst(MODEL, {
         prompt: USER_PROMPTS[language],
         image,
         system_prompt: SYSTEM_PROMPTS[language],
         max_tokens: 1024
+      }, { maksVentMs: MAKS_VENT_MS, signal: ac.signal });
+      console.log(`Headline raw output (${language}):`, raw);
+
+      let result;
+      try {
+        result = udtrækJson(raw);
+      } catch (err) {
+        console.error('Headline error:', err.message);
+        return fail(res, 500, 'HEADLINE_INVALID', 'Genereringen fejlede. Prøv igen.');
       }
-    });
-
-    const raw = Array.isArray(output) ? output.join('') : String(output);
-    console.log(`Headline raw output (${language}):`, raw);
-
-    const match = raw.match(/```(?:json)?\s*([\s\S]*?)\s*```/) || raw.match(/(\{[\s\S]*\})/);
-    if (!match) throw new Error('Intet JSON i svar fra modellen');
-
-    const result = JSON.parse(match[1] || match[0]);
-
-    if (!result.headline || !result.real_description) {
-      throw new Error('Ufuldstændigt svar fra modellen');
+      return res.json(result);
+    } catch (err) {
+      if (!(err instanceof ReplicateFejl)) {
+        console.error('Headline error:', err && err.message);
+        return fail(res, 500, 'HEADLINE_FAILED', STANDARDSVAR[1]);
+      }
+      console.error('Headline failed:', err.kode, err.predictionId || '-', err.detalje || '');
+      const [status, tekst] = FEJLSVAR[err.kode] || STANDARDSVAR;
+      return fail(res, status, err.kode, tekst);
     }
-    if (!Array.isArray(result.red_flags)) result.red_flags = [];
+  });
 
-    res.json(result);
-  } catch (err) {
-    console.error('Headline error:', err.message);
-    res.status(500).json({ error: err.message || 'Genereringen fejlede. Prøv igen.' });
-  }
-});
+  return router;
+}
 
-module.exports = router;
+module.exports = lavRouter({ klient: replicateKlient() });
+module.exports.lavRouter = lavRouter;

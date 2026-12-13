@@ -1,0 +1,3 @@
+#!/bin/sh
+# Genereret af software-factory — kør "factory ci anvend" for at opdatere.
+exit 0

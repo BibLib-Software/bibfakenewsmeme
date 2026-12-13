@@ -56,7 +56,7 @@ test('manglende billede → 400, klienten kaldes ikke', async () => {
 test('tekst uden JSON → 500 HEADLINE_INVALID', async () => {
   const res = await kald({ tekst: async () => 'Beklager, det kan jeg ikke.' });
   assert.equal(res.statusKode, 500);
-  assert.deepEqual(res.krop, { error_code: 'HEADLINE_INVALID', error: 'Genereringen fejlede. Prøv igen.' });
+  assert.deepEqual(res.krop, { error_code: 'HEADLINE_INVALID', error: 'Genereringen fejlede. Prøv igen. / Generation failed. Please try again.' });
 });
 
 test('ufuldstændigt JSON → 500 HEADLINE_INVALID', async () => {
@@ -94,4 +94,43 @@ test('lukket forbindelse afbryder signal; efter svaret gør den ikke', async () 
   await handler({ tekst: async (m, i, v) => { signal2 = v.signal; return JSON.stringify(GYLDIGT); } })({ body: { image: BILLEDE } }, res2);
   res2.lyttere.close();
   assert.equal(signal2.aborted, false);
+});
+
+test('anden undtagelse end ReplicateFejl → 500 HEADLINE_FAILED uden at lække beskeden', async () => {
+  const res = await kald({ tekst: async () => { throw new Error('hemmelig intern besked'); } });
+  assert.equal(res.statusKode, 500);
+  assert.equal(res.krop.error_code, 'HEADLINE_FAILED');
+  assert.ok(!JSON.stringify(res.krop).includes('hemmelig'));
+});
+
+test("ugyldig lang ('constructor') bruger dansk systemprompt og giver 200", async () => {
+  let input;
+  const res = await kald({ tekst: async (m, i) => { input = i; return JSON.stringify(GYLDIGT); } }, { image: BILLEDE, lang: 'constructor' });
+  assert.equal(res.statusKode, 200);
+  assert.ok(input.system_prompt.startsWith('Du er'));
+});
+
+test('CANCELED ReplicateFejl kaster ikke og giver ingen unhandled rejection', async () => {
+  let uhaandteret = false;
+  const lytter = () => { uhaandteret = true; };
+  process.on('unhandledRejection', lytter);
+  try {
+    const res = await kald({ tekst: async () => { throw new ReplicateFejl('CANCELED', 'afbrudt'); } });
+    await new Promise((r) => setImmediate(r));
+    assert.equal(res.statusKode, 500);
+    assert.equal(res.krop.error_code, 'CANCELED');
+    assert.equal(uhaandteret, false);
+  } finally {
+    process.off('unhandledRejection', lytter);
+  }
+});
+
+test('svaret indeholder kun de fire felter, selv om modellen sender ekstra', async () => {
+  const res = await kald({ tekst: async () => JSON.stringify({ ...GYLDIGT, ekstra: 'x', __proto__: { y: 1 } }) });
+  assert.deepEqual(Object.keys(res.krop).sort(), ['headline', 'real_description', 'red_flags', 'subhead']);
+});
+
+test('red_flags der ikke er et array bliver til tomt array', async () => {
+  const res = await kald({ tekst: async () => JSON.stringify({ ...GYLDIGT, red_flags: 'streng' }) });
+  assert.deepEqual(res.krop.red_flags, []);
 });

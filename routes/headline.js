@@ -59,7 +59,7 @@ const FEJLSVAR = {
   TIMEOUT: [504, 'Det tog for lang tid. Prøv igen. / Took too long. Try again.'],
   SAFETY_BLOCKED: [422, 'Billedet blev afvist af sikkerhedsfiltret. Prøv et andet. / The image was blocked by the safety filter. Try another.']
 };
-const STANDARDSVAR = [500, 'Genereringen fejlede. Prøv igen. / Generation failed. Try again.'];
+const STANDARDSVAR = [500, 'Genereringen fejlede. Prøv igen. / Generation failed. Please try again.'];
 
 function fail(res, status, error_code, error) {
   return res.status(status).json({ error_code, error });
@@ -69,10 +69,12 @@ function udtrækJson(raw) {
   const match = raw.match(/```(?:json)?\s*([\s\S]*?)\s*```/) || raw.match(/(\{[\s\S]*\})/);
   if (!match) throw new Error('Intet JSON i svar fra modellen');
   const result = JSON.parse(match[1] || match[0]);
-  if (!result.headline || !result.real_description) {
+  if (!result || !result.headline || !result.real_description) {
     throw new Error('Ufuldstændigt svar fra modellen');
   }
-  return { ...result, red_flags: Array.isArray(result.red_flags) ? result.red_flags : [] };
+  // Kun de fire kendte felter sendes videre; red_flags er et tomt array, hvis det ikke er et array.
+  const { headline, subhead, real_description, red_flags } = result;
+  return { headline, subhead, real_description, red_flags: Array.isArray(red_flags) ? red_flags : [] };
 }
 
 function lavRouter({ klient }) {
@@ -80,7 +82,7 @@ function lavRouter({ klient }) {
 
   router.post('/', async (req, res) => {
     const { image, lang = 'da' } = req.body || {};
-    const language = SYSTEM_PROMPTS[lang] ? lang : 'da';
+    const language = Object.prototype.hasOwnProperty.call(SYSTEM_PROMPTS, lang) ? lang : 'da';
 
     if (!image || typeof image !== 'string' || !image.startsWith('data:image/')) {
       return res.status(400).json({ error: 'Billede mangler eller har forkert format. / Image missing or wrong format.' });
@@ -104,7 +106,7 @@ function lavRouter({ klient }) {
         result = udtrækJson(raw);
       } catch (err) {
         console.error('Headline error:', err.message);
-        return fail(res, 500, 'HEADLINE_INVALID', 'Genereringen fejlede. Prøv igen.');
+        return fail(res, 500, 'HEADLINE_INVALID', STANDARDSVAR[1]);
       }
       return res.json(result);
     } catch (err) {
